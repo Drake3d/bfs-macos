@@ -1,0 +1,72 @@
+# bfs-macos
+
+Mounts volumes of the Be File System, as used by BeOS, Haiku and RenkuOS, on
+macOS. Read-only. There is nothing to install and no kernel extension: a small
+program reads the volume with the BFS code of RenkuOS, and serves it to the NFS
+client that is part of macOS.
+
+## Building
+
+Needs the Xcode command line tools and a RenkuOS source tree, by default in
+`../Source`. The BFS code is compiled from there and is not part of this
+repository.
+
+    make                              # or make RENKU_SOURCE=/path/to/tree
+    make test                         # needs bfs_shell built in that tree
+
+The result is `objects/bfs-macos`.
+
+## Using it
+
+    bfs-macos list haiku.iso          # the BFS volumes of an image or disk
+    bfs-macos mount haiku.iso         # mounts it in ~/BFS
+    bfs-macos mount -p 2 /dev/disk4 /some/directory
+    bfs-macos unmount ~/BFS/Haiku
+
+Images can be bare volumes or have an MBR, GPT, or Apple partition table. Disk devices
+of real disks belong to root, so those need `sudo`; the files then still belong
+to the user who called it.
+
+NFS version 3 has no extended attributes, so there is a command for the
+attributes of BFS. It works on the device, whether it is mounted or not:
+
+    bfs-macos attrs haiku.iso /home                 # lists them
+    bfs-macos attrs haiku.iso /home SYS:NAME        # writes one to stdout
+
+`ls` and `cat` do the same for directories and files.
+
+## Good to know
+
+- Nothing is ever written to the device, which is opened read-only. If a
+  volume was not unmounted cleanly, its journal is replayed in memory.
+- Do not mount a volume that something else is writing to, such as the disk of
+  a running virtual machine. What you see would be inconsistent.
+- All files belong to the user who mounts the volume.
+- If the server crashes, as it can with a damaged volume, the volume is
+  unmounted. Its messages are in `~/Library/Logs/bfs-macos.log`
+  (`/var/log/bfs-macos.log` with `sudo`).
+- The server only listens on the local machine, and only answers the user who
+  mounted the volume and root.
+- Volumes of BeOS for PowerPC work as well, but their journal is not
+  replayed. There is a warning if that would have been necessary.
+
+## How it is made
+
+- `core`, `include/bfscore`: a library that reads BFS volumes. `DeviceHost.cpp`
+  puts the BFS code on top of the `BlockDevice` interface, `Volume` is what
+  front ends use.
+- `nfs`: the NFS server.
+- `app`: the command line program, which also looks after the mount.
+- `tests`: `run.py` is the test suite. `fuzz.py` reads damaged volumes with
+  `objects/walk` (`make objects/walk`).
+
+The library does not know about NFS. A native FSKit module would replace `nfs`
+and `app`, with a `BlockDevice` that reads from an `FSBlockDeviceResource`.
+
+For a build with sanitizers:
+
+    make OUT=/tmp/bfs-asan SANITIZE=-fsanitize=address,undefined
+
+## License
+
+MIT, see `LICENSE`.

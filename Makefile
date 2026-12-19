@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: MIT
+#
+# The BFS code itself is not part of this repository: it is compiled from a
+# RenkuOS (or Haiku) source tree. Set RENKU_SOURCE to it.
+
+RENKU_SOURCE ?= $(abspath ../Source)
+OUT := objects
+
+CXX := clang++
+OPT ?= -O2 -g
+SANITIZE ?=
+COMMON := $(OPT) $(SANITIZE) -MMD -MP
+
+T := $(RENKU_SOURCE)
+BFS := $(T)/src/add-ons/kernel/file_systems/bfs
+SHARED := $(T)/src/add-ons/kernel/file_systems/shared
+SHELL_DIR := $(T)/src/tools/fs_shell
+LIBROOT := $(T)/src/build/libroot
+
+# The flags these sources get from the RenkuOS build for the host tools.
+TREE_DEFINES := -DARCH_$(shell uname -m) -D_NO_INLINE_ASM -D__NO_INLINE__ \
+	-D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D__STDC_FORMAT_MACROS \
+	-D__STDC_LIMIT_MACROS -DHAIKU_HOST_USE_XATTR \
+	-DHAIKU_HOST_PLATFORM_DARWIN -DHAIKU_HOST_PLATFORM_64_BIT \
+	-DHAIKU_PACKAGING_ARCH=\"x86_64\"
+TREE_INCLUDES := -iquote $(T)/build/config_headers \
+	-I$(T)/headers/build -I$(T)/headers/build/os \
+	-I$(T)/headers/build/os/kernel -I$(T)/headers/build/os/storage \
+	-I$(T)/headers/build/os/support
+FSSH_INCLUDES := -I$(T)/headers/private/shared \
+	-I$(T)/headers/private/storage -I$(T)/headers/private/fs_shell \
+	-I$(T)/headers/private/file_systems -I$(T)/headers/private \
+	-I$(T)/headers/build/host/darwin
+FS_FLAGS := $(COMMON) -std=c++11 -fno-rtti -Wall -Wno-multichar \
+	-DFS_SHELL=1 -DHAIKU_BUILD_COMPATIBILITY_H -D__STRICT_ANSI__ \
+	$(TREE_DEFINES) -iquote $(BFS) -iquote $(SHELL_DIR) $(TREE_INCLUDES) \
+	$(FSSH_INCLUDES)
+LIBROOT_FLAGS := $(COMMON) -std=c++11 -D_HAIKU_BUILD_DONT_REMAP_FD_FUNCTIONS=1 -include $(T)/headers/build/BeOSBuildCompatibility.h $(TREE_DEFINES) $(TREE_INCLUDES) \
+	-I$(T)/headers/build/private/kernel -I$(T)/headers/build/private/system \
+	-I$(T)/headers/build/host/darwin
+
+CORE_FLAGS := $(COMMON) -std=c++17 -Wall -Wextra -Wno-unused-parameter \
+	-Wno-multichar -DFS_SHELL=1 $(TREE_DEFINES) -Iinclude -iquote core -iquote $(SHELL_DIR) \
+	-I$(T)/headers/private/fs_shell
+APP_FLAGS := $(COMMON) -std=c++17 -Wall -Wextra -Iinclude -iquote nfs
+
+BFS_SOURCES := bfs_disk_system BlockAllocator BPlusTree Attribute \
+	CheckVisitor Debug FileSystemVisitor Index Inode Journal Query \
+	ResizeVisitor Volume kernel_interface
+SHARED_SOURCES := DeviceOpener QueryParserUtils
+SHELL_SOURCES := atomic block_cache convertutf disk_device_manager \
+	driver_settings errno fd file_cache kernel_export KPath hash list lock \
+	module node_monitor path_util sem stdio string thread time vfs
+LIBROOT_SOURCES := errors misc sem thread
+CORE_SOURCES := BlockDevice DeviceHost PartitionScan Volume
+APP_SOURCES := app/main nfs/Names nfs/NFSServer nfs/RPC
+
+TREE_OBJECTS := $(BFS_SOURCES:%=$(OUT)/bfs/%.o) \
+	$(SHARED_SOURCES:%=$(OUT)/shared/%.o) \
+	$(SHELL_SOURCES:%=$(OUT)/fs_shell/%.o) \
+	$(OUT)/kernel/rootfs.o $(OUT)/kernel/file_map.o \
+	$(LIBROOT_SOURCES:%=$(OUT)/libroot/%.o)
+# BFS supports one byte order at a time. This is a second copy for volumes of
+# BeOS for PowerPC, in which everything but its module list is made local, so
+# that the two do not mix.
+BIG_ENDIAN_OBJECTS := $(BFS_SOURCES:%=$(OUT)/bfs_big_endian/%.o)
+CORE_OBJECTS := $(CORE_SOURCES:%=$(OUT)/core/%.o)
+APP_OBJECTS := $(APP_SOURCES:%=$(OUT)/%.o)
+
+all: $(OUT)/bfs-macos
+
+$(OUT)/libbfscore.a: $(TREE_OBJECTS) $(OUT)/bfs_big_endian.o $(CORE_OBJECTS)
+	rm -f $@
+	ar rcs $@ $^
+
+$(OUT)/bfs-macos: $(APP_OBJECTS) $(OUT)/libbfscore.a
+	$(CXX) $(SANITIZE) -g -o $@ $^ -framework CoreFoundation
+
+$(OUT)/bfs/%.o: $(BFS)/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(FS_FLAGS) -c $< -o $@
+$(OUT)/bfs_big_endian/%.o: $(BFS)/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(FS_FLAGS) -DBFS_BIG_ENDIAN_ONLY -Dmodules=bfs_big_endian_modules \
+		-c $< -o $@
+$(OUT)/bfs_big_endian.o: $(BIG_ENDIAN_OBJECTS)
+	ld -r -exported_symbol _bfs_big_endian_modules -o $@ $^
+$(OUT)/shared/%.o: $(SHARED)/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(FS_FLAGS) -c $< -o $@
+$(OUT)/fs_shell/%.o: $(SHELL_DIR)/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(FS_FLAGS) -c $< -o $@
+$(OUT)/kernel/rootfs.o: $(T)/src/system/kernel/fs/rootfs.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(FS_FLAGS) -c $< -o $@
+$(OUT)/kernel/file_map.o: $(T)/src/system/kernel/cache/file_map.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(FS_FLAGS) -c $< -o $@
+$(OUT)/libroot/%.o: $(LIBROOT)/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(LIBROOT_FLAGS) -c $< -o $@
+$(OUT)/libroot/errors.o: LIBROOT_FLAGS += -DBUILDING_HAIKU_ERROR_MAPPER=1
+$(OUT)/core/%.o: core/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CORE_FLAGS) -c $< -o $@
+$(OUT)/app/%.o: app/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(APP_FLAGS) -c $< -o $@
+$(OUT)/nfs/%.o: nfs/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(APP_FLAGS) -c $< -o $@
+
+$(OUT)/walk: tests/walk.cpp $(OUT)/libbfscore.a
+	$(CXX) $(APP_FLAGS) -o $@ $(filter %.cpp %.a,$^)
+
+test: all
+	RENKU_SOURCE=$(RENKU_SOURCE) BFS_MACOS=$(abspath $(OUT))/bfs-macos \
+		python3 tests/run.py
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all test clean
+
+-include $(shell find $(OUT) -name '*.d' 2>/dev/null)
