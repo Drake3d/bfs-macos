@@ -114,6 +114,31 @@ $(OUT)/nfs/%.o: nfs/%.cpp
 $(OUT)/walk: tests/walk.cpp $(OUT)/libbfscore.a
 	$(CXX) $(APP_FLAGS) -o $@ $(filter %.cpp %.a,$^)
 
+# BFS Mounter.app: opens disk images from Finder
+MOUNTER := $(OUT)/BFS Mounter.app
+INSTALL_DIR ?= $(HOME)/Applications
+LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+app: $(OUT)/mounter.stamp
+
+$(OUT)/BFSMounter: opener/BFSMounter.m
+	clang $(OPT) -fobjc-arc -Wall -mmacosx-version-min=11.0 \
+		-framework Cocoa -o $@ $<
+
+$(OUT)/mounter.stamp: $(OUT)/BFSMounter $(OUT)/bfs-macos opener/Info.plist
+	rm -rf "$(MOUNTER)"
+	mkdir -p "$(MOUNTER)/Contents/MacOS"
+	cp opener/Info.plist "$(MOUNTER)/Contents/Info.plist"
+	cp $(OUT)/BFSMounter $(OUT)/bfs-macos "$(MOUNTER)/Contents/MacOS/"
+	codesign --force --sign - "$(MOUNTER)"
+	touch $@
+
+install-app: app
+	mkdir -p "$(INSTALL_DIR)"
+	rm -rf "$(INSTALL_DIR)/BFS Mounter.app"
+	cp -R "$(MOUNTER)" "$(INSTALL_DIR)/"
+	$(LSREGISTER) -f "$(INSTALL_DIR)/BFS Mounter.app"
+
 test: all
 	RENKU_SOURCE=$(RENKU_SOURCE) BFS_MACOS=$(abspath $(OUT))/bfs-macos \
 		python3 tests/run.py
@@ -121,6 +146,6 @@ test: all
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all test clean
+.PHONY: all app install-app test clean
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)

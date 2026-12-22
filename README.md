@@ -35,6 +35,22 @@ attributes of BFS. It works on the device, whether it is mounted or not:
 
 `ls` and `cat` do the same for directories and files.
 
+## Opening images from Finder
+
+    make install-app                  # installs ~/Applications/BFS Mounter.app
+
+BFS Mounter mounts a BFS image you open with it, in `~/BFS` as above, and
+shows it in Finder. An image that is mounted already is just shown again. An
+image without BFS goes to macOS's own DiskImageMounter, as if the app were not
+there. Started on its own, the app asks for an image. Eject the volume in
+Finder when you are done.
+
+Files ending in `.image` (Haiku and RenkuOS images) open with it by
+double-click. For `.iso` and `.img`, choose *Open With* in Finder's context
+menu, or make it the default: *Get Info*, *Open with*: BFS Mounter, *Change
+All...*. Other images then still mount as before, through DiskImageMounter.
+`.img` shares its file type with `.dmg`, so that covers `.dmg` too.
+
 ## Good to know
 
 - Nothing is ever written to the device, which is opened read-only. If a
