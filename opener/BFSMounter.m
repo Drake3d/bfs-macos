@@ -6,9 +6,34 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <sys/mount.h>
+
 
 static NSString* const kDiskImageMounter
 	= @"/System/Library/CoreServices/DiskImageMounter.app";
+
+// How long to wait for the server of a volume that was just unmounted to quit.
+// It normally takes a second or two.
+static const NSTimeInterval kServerQuitTimeout = 6;
+
+
+static BOOL
+is_mounted(NSString* directory)
+{
+	// Does not ask the file systems themselves, which could block.
+	struct statfs* mounts;
+	int count = getmntinfo_r_np(&mounts, MNT_NOWAIT);
+	if (count <= 0)
+		return NO;
+
+	BOOL found = NO;
+	for (int i = 0; i < count && !found; i++) {
+		found = strcmp(mounts[i].f_mntonname, directory.UTF8String) == 0
+			&& strcmp(mounts[i].f_fstypename, "nfs") == 0;
+	}
+	free(mounts);
+	return found;
+}
 
 
 @interface Result : NSObject
@@ -112,8 +137,12 @@ static NSString* const kDiskImageMounter
 
 //! Where a volume of the image is mounted already, if it is: its server runs
 //! as "bfs-macos _serve <image> <partition> <owner> <group> <directory>".
+//! A server without a mount is either still starting or about to quit, which
+//! is returned in _changing.
 - (NSString*)mountPointOf:(NSString*)path partition:(NSString*)partition
+	changing:(BOOL*)_changing
 {
+	*_changing = NO;
 	NSTask* task = [[NSTask alloc] init];
 	task.executableURL = [NSURL fileURLWithPath:@"/bin/ps"];
 	task.arguments = @[@"-x", @"-o", @"args="];
@@ -143,10 +172,29 @@ static NSString* const kDiskImageMounter
 		NSURL* url = [NSURL fileURLWithPath:directory];
 		[url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey
 			error:nil];
-		if (isDirectory.boolValue)
+		if (!isDirectory.boolValue)
+			continue;
+		if (is_mounted(directory))
 			return directory;
+		*_changing = YES;
 	}
 	return nil;
+}
+
+
+//! As above, but waits for a server that is starting or quitting. Its
+//! directory must not be used again before it is gone.
+- (NSString*)mountPointOf:(NSString*)path partition:(NSString*)partition
+{
+	NSDate* timeout = [NSDate dateWithTimeIntervalSinceNow:kServerQuitTimeout];
+	while (true) {
+		BOOL changing;
+		NSString* directory = [self mountPointOf:path partition:partition
+			changing:&changing];
+		if (directory != nil || !changing || timeout.timeIntervalSinceNow <= 0)
+			return directory;
+		[NSThread sleepForTimeInterval:0.2];
+	}
 }
 
 
