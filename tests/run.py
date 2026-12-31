@@ -7,6 +7,7 @@ Set BFS_SHELL to bfs_shell, or RENKU_SOURCE to a tree in which it has been
 built. Set BFS_MACOS to test another build of bfs-macos.
 """
 
+import fcntl
 import glob
 import hashlib
 import os
@@ -424,6 +425,29 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(
                 run('mount', device, self.directory, check=False).returncode,
                 0)
+
+    def test_open_descriptor(self):
+        # A disk that the helper has opened, and that we may not open.
+        path = self.temporary + '/private.img'
+        shutil.copyfile(self.image, path)
+        with open(path, 'rb') as file:
+            os.chmod(path, 0)
+            self.assertNotEqual(run('list', path, check=False).returncode, 0)
+            # as the helper does, not 3, which _serve needs for its socket
+            descriptor = fcntl.fcntl(file, fcntl.F_DUPFD, 9)
+            try:
+                subprocess.run([PROGRAM, 'mount', '/dev/fd/%d' % descriptor,
+                                self.directory], pass_fds=[descriptor],
+                               check=True, capture_output=True,
+                               timeout=TIMEOUT)
+            finally:
+                os.close(descriptor)
+        try:
+            self.assertEqual(tree(self.directory + '/files'), self.expected)
+        finally:
+            subprocess.run([PROGRAM, 'unmount', self.directory], check=True)
+            wait_for(lambda: not server_pids(self.directory),
+                     'the server to end')
 
     def test_server_crash(self):
         with Mounted(self.image, self.directory) as mounted:

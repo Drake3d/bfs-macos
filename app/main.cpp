@@ -535,7 +535,10 @@ static int
 command_mount(const char* device, int partition, const char* directory)
 {
 	char devicePath[PATH_MAX];
-	if (realpath(device, devicePath) == NULL)
+	if (strncmp(device, "/dev/fd/", 8) == 0) {
+		// An open descriptor: realpath() would put the name of its file there.
+		strlcpy(devicePath, device, sizeof(devicePath));
+	} else if (realpath(device, devicePath) == NULL)
 		fail("cannot read \"%s\": %s", device, strerror(errno));
 
 	// Find out about problems with the volume while there is someone to tell.

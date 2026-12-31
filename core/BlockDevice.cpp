@@ -7,6 +7,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/disk.h>
 #include <sys/ioctl.h>
@@ -22,10 +24,28 @@ namespace bfscore {
 static const uint32_t kMaxAlignment = 65536;
 
 
+/*!	Opens a file or disk. For /dev/fd/<n>, a descriptor that somebody with more
+	permissions has opened for us, open() would check the permissions again.
+*/
+static int
+open_path(const char* path)
+{
+	static const char* const kPrefix = "/dev/fd/";
+	if (strncmp(path, kPrefix, strlen(kPrefix)) == 0) {
+		const char* number = path + strlen(kPrefix);
+		char* end;
+		long fd = strtol(number, &end, 10);
+		if (*number >= '0' && *number <= '9' && *end == '\0' && fd <= INT_MAX)
+			return fcntl((int)fd, F_DUPFD_CLOEXEC, 0);
+	}
+	return open(path, O_RDONLY | O_CLOEXEC);
+}
+
+
 int
 FileBlockDevice::Open(const char* path, std::shared_ptr<BlockDevice>& _device)
 {
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	int fd = open_path(path);
 	if (fd < 0)
 		return errno;
 
