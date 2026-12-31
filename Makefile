@@ -139,6 +139,17 @@ install-app: app
 	cp -R "$(MOUNTER)" "$(INSTALL_DIR)/"
 	$(LSREGISTER) -f "$(INSTALL_DIR)/BFS Mounter.app"
 
+# The helper that mounts disks when they are connected. It does not contain any
+# BFS code. Installing it needs root: sudo helper/install.sh install
+helper: $(OUT)/BFSHelper
+
+$(OUT)/BFSHelper: helper/BFSHelper.m
+	@mkdir -p $(@D)
+	clang $(OPT) -fobjc-arc -Wall -mmacosx-version-min=11.0 \
+		-framework Foundation -framework DiskArbitration \
+		-framework SystemConfiguration -o $@ $<
+	codesign --force --sign - -i org.renkuos.bfs-macos.helper $@
+
 test: all
 	RENKU_SOURCE=$(RENKU_SOURCE) BFS_MACOS=$(abspath $(OUT))/bfs-macos \
 		python3 tests/run.py
@@ -146,6 +157,6 @@ test: all
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all app install-app test clean
+.PHONY: all app install-app helper test clean
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)

@@ -51,6 +51,27 @@ menu, or make it the default: *Get Info*, *Open with*: BFS Mounter, *Change
 All...*. Other images then still mount as before, through DiskImageMounter.
 `.img` shares its file type with `.dmg`, so that covers `.dmg` too.
 
+## USB sticks and other disks
+
+macOS offers to initialize a disk with BFS, as it does not know the file
+system. *Ignore* is the right answer: *Initialize* leads to erasing it. A helper
+can mount such disks when they are connected. It uses the installed BFS Mounter:
+
+    make helper
+    sudo helper/install.sh install    # or uninstall
+
+Volumes are mounted in `~/BFS` of the user who is logged in, and shown in
+Finder. Eject them there before you unplug the disk, or write to it with
+another program. To mount an ejected volume again, reconnect the disk.
+
+Finder shows them on the desktop and in the sidebar, as `localhost`, if
+*Connected servers* is on in its settings, under *General* and *Sidebar*.
+Without that, use `bfs-macos unmount ~/BFS/<name>`.
+
+The helper runs as root, since nobody else may read disks. It only looks for the
+magic numbers of BFS and opens the disk; the BFS code runs as the user. Its
+messages are in `/var/log/bfs-macos-helper.log`.
+
 ## Good to know
 
 - Nothing is ever written to the device, which is opened read-only. If a
@@ -73,6 +94,7 @@ All...*. Other images then still mount as before, through DiskImageMounter.
   front ends use.
 - `nfs`: the NFS server.
 - `app`: the command line program, which also looks after the mount.
+- `opener`: BFS Mounter. `helper`: the launch daemon that mounts disks.
 - `tests`: `run.py` is the test suite. `fuzz.py` reads damaged volumes with
   `objects/walk` (`make objects/walk`).
 
