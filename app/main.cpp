@@ -8,6 +8,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <pwd.h>
 #include <signal.h>
@@ -420,6 +421,32 @@ open_listener(uint16_t& _port)
 }
 
 
+/*!	The host name to mount from, which is what Finder shows as the server. Names
+	below localhost are for this machine, but not every macOS resolves them.
+*/
+static std::string
+server_name()
+{
+	static const char* const kName = "BFS.localhost";
+	struct addrinfo hints = {};
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+	struct addrinfo* addresses;
+	if (getaddrinfo(kName, NULL, &hints, &addresses) != 0)
+		return "localhost";
+
+	bool isLocal = addresses != NULL;
+	for (struct addrinfo* info = addresses; info != NULL; info = info->ai_next) {
+		if (((struct sockaddr_in*)info->ai_addr)->sin_addr.s_addr
+				!= htonl(INADDR_LOOPBACK)) {
+			isLocal = false;
+		}
+	}
+	freeaddrinfo(addresses);
+	return isLocal ? kName : "localhost";
+}
+
+
 static std::string
 safe_name(const std::string& name)
 {
@@ -595,6 +622,7 @@ command_mount(const char* device, int partition, const char* directory)
 	uint16_t port;
 	int listener = open_listener(port);
 	std::string program = executable_path();
+	std::string host = server_name();
 
 	int status[2];
 	if (pipe(status) != 0)
@@ -633,7 +661,7 @@ command_mount(const char* device, int partition, const char* directory)
 			+ ",mountport=" + portString + ",rdonly,nosuid,nodev,soft,intr"
 			",locallocks,noquota,retrycnt=0,actimeo=3600,rsize=262144"
 			",dsize=65536";
-		std::string source = "localhost:/" + name;
+		std::string source = host + ":/" + name;
 
 		bool mounted = server > 0 && run({"/sbin/mount_nfs", "-o",
 			options.c_str(), source.c_str(), targetPath}, status[1]);

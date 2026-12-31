@@ -64,7 +64,7 @@ Volumes are mounted in `~/BFS` of the user who is logged in, and shown in
 Finder. Eject them there before you unplug the disk, or write to it with
 another program. To mount an ejected volume again, reconnect the disk.
 
-Finder shows them on the desktop and in the sidebar, as `localhost`, if
+Finder shows them on the desktop and in the sidebar, under `BFS`, if
 *Connected servers* is on in its settings, under *General* and *Sidebar*.
 Without that, use `bfs-macos unmount ~/BFS/<name>`.
 
