@@ -23,12 +23,14 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <bfscore/Volume.h>
 
+#include "Logs.h"
 #include "NFSServer.h"
 
 
@@ -55,11 +57,18 @@ usage(FILE* out)
 		"       bfs-macos ls [-p <partition>] <device> [<path>]\n"
 		"       bfs-macos cat [-p <partition>] <device> <path>\n"
 		"       bfs-macos attrs [-p <partition>] <device> <path> [<name>]\n"
+		"       bfs-macos logs [-p <partition>] [-a <path>]... <source>\n"
+		"                      [<directory>]\n"
 		"\n"
 		"<device> is a disk image or a disk such as /dev/disk4s2. Without a\n"
 		"<directory>, the volume is mounted in ~/BFS. attrs lists the\n"
 		"attributes of a file, or writes the contents of one to the standard\n"
-		"output.\n");
+		"output.\n"
+		"\n"
+		"logs saves the system logs, crash reports, kernel settings, and the\n"
+		"list of packages, and what is added with -a, to a new folder on the\n"
+		"desktop or in <directory>. <source> is a mounted volume, such as\n"
+		"~/BFS/RenkuOS, or a <device>.\n");
 }
 
 
@@ -705,6 +714,101 @@ command_mount(const char* device, int partition, const char* directory)
 }
 
 
+// #pragma mark - logs
+
+
+static int
+command_logs(const char* source, int partition, const char* directory,
+	const std::vector<std::string>& extra)
+{
+	namespace fs = std::filesystem;
+	std::error_code error;
+
+	// A volume that is not mounted is mounted for this.
+	std::string root;
+	std::string name;
+	bool mounted = false;
+	if (fs::is_directory(source, error)) {
+		char path[PATH_MAX];
+		if (realpath(source, path) == NULL)
+			fail("cannot read \"%s\": %s", source, strerror(errno));
+		root = path;
+		name = fs::path(root).filename();
+	} else {
+		{
+			uint32_t found;
+			name = safe_name(open_volume(source, partition, found)->Info().name);
+			partition = found;
+		}
+		char path[] = "/private/tmp/bfs-logs.XXXXXX";
+		if (mkdtemp(path) == NULL)
+			fail("cannot create a directory: %s", strerror(errno));
+		root = path;
+		std::string program = executable_path();
+		std::string number = std::to_string(partition);
+		if (!run({program.c_str(), "mount", "-p", number.c_str(), source,
+				path}, -1)) {
+			rmdir(path);
+			return 1;
+		}
+		mounted = true;
+	}
+
+	uid_t owner = getuid();
+	gid_t group = getgid();
+	if (owner == 0 && getenv("SUDO_UID") != NULL
+		&& getenv("SUDO_GID") != NULL) {
+		owner = strtoul(getenv("SUDO_UID"), NULL, 10);
+		group = strtoul(getenv("SUDO_GID"), NULL, 10);
+	}
+
+	std::string parent;
+	struct passwd* user = getpwuid(owner);
+	if (directory != NULL)
+		parent = directory;
+	else if (user != NULL)
+		parent = std::string(user->pw_dir) + "/Desktop";
+
+	char date[32];
+	time_t now = time(NULL);
+	struct tm local;
+	localtime_r(&now, &local);
+	strftime(date, sizeof(date), "%Y-%m-%d %H%M%S", &local);
+	std::string target = parent + "/BFS logs " + safe_name(name) + " " + date;
+
+	std::string problem;
+	SavedLogs result;
+	if (mkdir(target.c_str(), 0700) != 0)
+		problem = "cannot create \"" + target + "\": " + strerror(errno);
+	else {
+		result = save_logs(root, target, extra);
+		if (result.count == 0) {
+			fs::remove_all(target, error);
+			problem = "there are no logs on this volume";
+		} else if (getuid() == 0) {
+			lchown(target.c_str(), owner, group);
+			for (const fs::directory_entry& entry
+					: fs::recursive_directory_iterator(target, error)) {
+				lchown(entry.path().c_str(), owner, group);
+			}
+		}
+	}
+
+	if (mounted) {
+		run({"/sbin/umount", root.c_str()}, -1);
+		rmdir(root.c_str());
+	}
+
+	for (const std::string& line : result.problems)
+		fprintf(stderr, "bfs-macos: %s\n", printable(line).c_str());
+	if (!problem.empty())
+		fail("%s", problem.c_str());
+	fprintf(sOut, "Saved %d files to %s\n", result.count, target.c_str());
+	finish_output();
+	return 0;
+}
+
+
 int
 main(int argc, char** argv)
 {
@@ -726,7 +830,13 @@ main(int argc, char** argv)
 	int partition = -1;
 	optind = 2;
 	int option;
-	while ((option = getopt(argc, argv, "p:")) != -1) {
+	std::vector<std::string> extra;
+	while ((option = getopt(argc, argv, command == "logs" ? "p:a:" : "p:"))
+			!= -1) {
+		if (option == 'a') {
+			extra.push_back(optarg);
+			continue;
+		}
 		char* end;
 		long value = option == 'p' ? strtol(optarg, &end, 10) : -1;
 		if (value < 0 || value > INT_MAX || end == optarg || *end != '\0') {
@@ -744,6 +854,11 @@ main(int argc, char** argv)
 		return command_mount(argv[0], partition, argc == 2 ? argv[1] : NULL);
 	if (command == "unmount" && argc == 1)
 		return run({"/sbin/umount", argv[0]}, -1) ? 0 : 1;
+
+	if (command == "logs" && (argc == 1 || argc == 2)) {
+		return command_logs(argv[0], partition, argc == 2 ? argv[1] : NULL,
+			extra);
+	}
 
 	uint32_t found;
 	if (command == "ls" && (argc == 1 || argc == 2)) {

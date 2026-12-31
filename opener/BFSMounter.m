@@ -5,6 +5,7 @@
 // DiskImageMounter, so the app can be made the default for .iso and .img.
 
 #import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <sys/mount.h>
 
@@ -278,23 +279,99 @@ is_mounted(NSString* directory)
 }
 
 
+- (NSArray<NSURL*>*)chooseWithMessage:(NSString*)message
+	directories:(BOOL)directories
+{
+	NSOpenPanel* panel = [NSOpenPanel openPanel];
+	panel.message = message;
+	panel.canChooseDirectories = directories;
+	panel.allowsMultipleSelection = !directories;
+	if (directories) {
+		panel.directoryURL = [NSURL fileURLWithPath:
+			[NSHomeDirectory() stringByAppendingPathComponent:@"BFS"]];
+	}
+	[NSApp activateIgnoringOtherApps:YES];
+	return [panel runModal] == NSModalResponseOK ? panel.URLs : @[];
+}
+
+
+- (void)saveLogs
+{
+	NSURL* source = [self chooseWithMessage:@"Choose a mounted BFS volume, or "
+		"a disk image, to save its logs to a folder on the desktop."
+		directories:YES].firstObject;
+	if (source == nil)
+		return;
+
+	Result* result = [self run:@[@"logs", source.path]];
+	NSString* directory = nil;
+	for (NSString* line in [result.output componentsSeparatedByString:@"\n"]) {
+		NSRange range = [line rangeOfString:@" files to "];
+		if ([line hasPrefix:@"Saved "] && range.location != NSNotFound)
+			directory = [line substringFromIndex:NSMaxRange(range)];
+	}
+	if (result.status != 0 || directory == nil) {
+		NSAlert* alert = [[NSAlert alloc] init];
+		alert.alertStyle = NSAlertStyleWarning;
+		alert.messageText = @"The logs could not be saved.";
+		alert.informativeText = result.error;
+		[alert runModal];
+		return;
+	}
+
+	[[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:
+		@[[NSURL fileURLWithPath:directory]]];
+	NSAlert* alert = [[NSAlert alloc] init];
+	alert.messageText = @"The logs are in a folder on the desktop.";
+	NSString* advice = @"Look through them before you give them to others: "
+		"logs can have names of networks, devices and files in them.";
+	alert.informativeText = result.error.length == 0 ? advice
+		: [NSString stringWithFormat:@"%@\n\nNot everything could be "
+			"saved:\n%@", advice, result.error.length > 600
+				? [result.error substringToIndex:600] : result.error];
+	[NSApp activateIgnoringOtherApps:YES];
+	[alert runModal];
+}
+
+
+- (void)showStartWindow
+{
+	NSAlert* alert = [[NSAlert alloc] init];
+	alert.messageText = @"BFS Mounter";
+	alert.informativeText = @"Opens disk images with volumes of BeOS, Haiku "
+		"and RenkuOS, read-only.\n\nUSB sticks are opened when you connect "
+		"them, if that part is installed. If macOS offers to initialize one, "
+		"choose Ignore: Initialize is for erasing it.";
+	[alert addButtonWithTitle:@"Open Image\u2026"];
+	[alert addButtonWithTitle:@"Save Logs\u2026"];
+	[alert addButtonWithTitle:@"Help"];
+	[alert addButtonWithTitle:@"Quit"].keyEquivalent = @"\e";
+	[NSApp activateIgnoringOtherApps:YES];
+
+	NSModalResponse response = [alert runModal];
+	if (response == NSAlertFirstButtonReturn) {
+		for (NSURL* url in [self chooseWithMessage:@"Choose a disk image with "
+				"a BFS volume (BeOS, Haiku, RenkuOS)." directories:NO]) {
+			[self openImage:url.path];
+		}
+	} else if (response == NSAlertSecondButtonReturn) {
+		[self saveLogs];
+	} else if (response == NSAlertThirdButtonReturn) {
+		NSURL* help = [[NSBundle mainBundle] URLForResource:@"Help"
+			withExtension:@"html"];
+		if (help != nil)
+			[[NSWorkspace sharedWorkspace] openURL:help];
+	}
+}
+
+
 - (void)applicationDidFinishLaunching:(NSNotification*)notification
 {
-	// Files given at launch arrive before this; started on its own, the app
-	// asks for an image.
+	// Files given at launch arrive before this.
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (self->fOpenedFiles)
 			return;
-		NSOpenPanel* panel = [NSOpenPanel openPanel];
-		panel.message = @"Choose a disk image with a BFS volume (BeOS, Haiku, "
-			"RenkuOS).";
-		panel.prompt = @"Open";
-		panel.allowsMultipleSelection = YES;
-		[NSApp activateIgnoringOtherApps:YES];
-		if ([panel runModal] == NSModalResponseOK) {
-			for (NSURL* url in panel.URLs)
-				[self openImage:url.path];
-		}
+		[self showStartWindow];
 		[NSApp terminate:nil];
 	});
 }
@@ -302,10 +379,50 @@ is_mounted(NSString* directory)
 @end
 
 
+//! For the installer: makes this app, or the one of macOS, the default for .iso.
+static int
+set_iso_default(BOOL own)
+{
+	NSURL* app = own ? [NSBundle mainBundle].bundleURL
+		: [NSURL fileURLWithPath:kDiskImageMounter];
+	__block int status = -1;
+	[[NSWorkspace sharedWorkspace] setDefaultApplicationAtURL:app
+		toOpenContentType:[UTType typeWithIdentifier:@"public.iso-image"]
+		completionHandler:^(NSError* error) {
+			if (error != nil) {
+				fprintf(stderr, "%s\n",
+					error.localizedDescription.UTF8String);
+			}
+			dispatch_async(dispatch_get_main_queue(), ^{
+				status = error == nil ? 0 : 1;
+			});
+		}];
+	NSDate* timeout = [NSDate dateWithTimeIntervalSinceNow:60];
+	while (status < 0 && timeout.timeIntervalSinceNow > 0) {
+		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+			beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+	}
+	return status == 0 ? 0 : 1;
+}
+
+
 int
 main(int argc, const char** argv)
 {
 	@autoreleasepool {
+		if (argc == 2 && strcmp(argv[1], "--is-iso-default") == 0) {
+			NSURL* app = [[NSWorkspace sharedWorkspace]
+				URLForApplicationToOpenContentType:
+					[UTType typeWithIdentifier:@"public.iso-image"]];
+			// This copy, there can be others.
+			return [app.path isEqualToString:[NSBundle mainBundle].bundlePath]
+				? 0 : 1;
+		}
+		if (argc == 2 && strcmp(argv[1], "--iso-default") == 0)
+			return set_iso_default(YES);
+		if (argc == 2 && strcmp(argv[1], "--no-iso-default") == 0)
+			return set_iso_default(NO);
+
 		NSApplication* application = [NSApplication sharedApplication];
 		Mounter* mounter = [[Mounter alloc] init];
 		application.delegate = mounter;

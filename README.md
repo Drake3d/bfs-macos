@@ -37,6 +37,27 @@ attributes of BFS. It works on the device, whether it is mounted or not:
 
 `ls` and `cat` do the same for directories and files.
 
+To find out why an installation failed, `logs` saves the system logs, the crash
+reports on the desktop, the kernel settings, and a list of the packages to a new
+folder on the desktop. More paths can be added with `-a`:
+
+    bfs-macos logs ~/BFS/RenkuOS                    # or an image or disk
+    bfs-macos logs -a home/test-results ~/BFS/RenkuOS
+
+Network settings are left out, as they have passwords in them. Logs can still
+have private details, so look through them before you post them.
+
+## A package for others
+
+    make dist
+
+makes `objects/bfs-mounter-<version>.tar.gz`, for Apple silicon and Intel, with
+macOS 13 or later. Its `install.sh` asks what to install, or takes options, and
+removes everything again with `--uninstall`. The instructions for users are
+`installer/README.txt` and `installer/Help.html`. The programs are not signed
+with an Apple developer account; the installer explains what that means for
+downloaded copies.
+
 ## Opening images from Finder
 
     make install-app                  # installs ~/Applications/BFS Mounter.app
@@ -44,7 +65,8 @@ attributes of BFS. It works on the device, whether it is mounted or not:
 BFS Mounter mounts a BFS image you open with it, in `~/BFS` as above, and
 shows it in Finder. An image that is mounted already is just shown again. An
 image without BFS goes to macOS's own DiskImageMounter, as if the app were not
-there. Started on its own, the app asks for an image. Eject the volume in
+there. Started on its own, the app offers to open an image, to save logs, and
+to show its help. Eject the volume in
 Finder when you are done.
 
 Files ending in `.image` (Haiku and RenkuOS images) open with it by
@@ -57,7 +79,8 @@ All...*. Other images then still mount as before, through DiskImageMounter.
 
 macOS offers to initialize a disk with BFS, as it does not know the file
 system. *Ignore* is the right answer: *Initialize* leads to erasing it. A helper
-can mount such disks when they are connected. It uses the installed BFS Mounter:
+can mount such disks when they are connected. It uses the BFS Mounter in
+`/Applications`, or else the one in `~/Applications`:
 
     make helper
     sudo helper/install.sh install    # or uninstall
@@ -97,6 +120,7 @@ messages are in `/var/log/bfs-macos-helper.log`.
 - `nfs`: the NFS server.
 - `app`: the command line program, which also looks after the mount.
 - `opener`: BFS Mounter. `helper`: the launch daemon that mounts disks.
+- `installer`: the installer and instructions of the package.
 - `tests`: `run.py` is the test suite. `fuzz.py` reads damaged volumes with
   `objects/walk` (`make objects/walk`).
 

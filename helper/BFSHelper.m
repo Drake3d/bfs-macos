@@ -25,8 +25,8 @@
 // Where bfs-macos finds the disk. Its server needs 3 for itself.
 static const int kDiskFD = 9;
 
-static const char* const kDriver
-	= "Applications/BFS Mounter.app/Contents/MacOS/bfs-macos";
+static NSString* const kDriver
+	= @"/Applications/BFS Mounter.app/Contents/MacOS/bfs-macos";
 
 
 @interface Disk : NSObject
@@ -76,14 +76,8 @@ run_as_user(char** arguments)
 	if (chdir("/") != 0)
 		return 126;
 
-	const char* program = arguments[1];
-	char path[PATH_MAX];
-	if (program[0] != '/') {
-		snprintf(path, sizeof(path), "%s/%s", user->pw_dir, program);
-		program = path;
-	}
-	execv(program, arguments + 1);
-	fprintf(stderr, "cannot start %s: %s\n", program, strerror(errno));
+	execv(arguments[1], arguments + 1);
+	fprintf(stderr, "cannot start %s: %s\n", arguments[1], strerror(errno));
 	return 127;
 }
 
@@ -244,6 +238,19 @@ candidate(DADiskRef disk)
 }
 
 
+//! The installed driver: the one for everybody, or that of the user. It is only
+//! run as the user, so it may be in a place that the user can change.
+static NSString*
+driver_for(uid_t user)
+{
+	if (access(kDriver.fileSystemRepresentation, X_OK) == 0)
+		return kDriver;
+	struct passwd* entry = getpwuid(user);
+	return entry == NULL ? kDriver
+		: [@(entry->pw_dir) stringByAppendingString:kDriver];
+}
+
+
 static uid_t
 console_user(void)
 {
@@ -280,12 +287,13 @@ mount_disk(Disk* disk)
 		return;
 	disk.started = YES;
 	disk.user = user;
+	NSString* driver = driver_for(user);
 
 	// A damaged volume could take forever, others should not have to wait.
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
 		NSString* output = @"";
 		NSString* device = [NSString stringWithFormat:@"/dev/fd/%d", kDiskFD];
-		int status = run(as_user(user, @[@(kDriver), @"mount", device]), fd,
+		int status = run(as_user(user, @[driver, @"mount", device]), fd,
 			&output);
 		close(fd);
 

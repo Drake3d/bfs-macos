@@ -9,6 +9,9 @@ label=org.renkuos.bfs-macos.helper
 program=/Library/PrivilegedHelperTools/$label
 plist=/Library/LaunchDaemons/$label.plist
 here=$(cd "$(dirname "$0")" && pwd)
+# next to this script in a package, otherwise as "make helper" builds it
+binary=$here/BFSHelper
+[ -f "$binary" ] || binary=$here/../objects/BFSHelper
 
 case "$1" in
 	install|uninstall) ;;
@@ -19,7 +22,7 @@ if [ "$(id -u)" != 0 ]; then
 	exit 1
 fi
 
-if [ "$1" = install ] && [ ! -x "$here/../objects/BFSHelper" ]; then
+if [ "$1" = install ] && [ ! -x "$binary" ]; then
 	echo "The helper is not built yet: run \"make helper\" first." >&2
 	exit 1
 fi
@@ -40,7 +43,7 @@ if [ "$1" = uninstall ]; then
 fi
 
 mkdir -p /Library/PrivilegedHelperTools
-install -o root -g wheel -m 755 "$here/../objects/BFSHelper" "$program"
+install -o root -g wheel -m 755 "$binary" "$program"
 install -o root -g wheel -m 644 "$here/$label.plist" "$plist"
 launchctl enable system/$label
 launchctl bootstrap system "$plist"

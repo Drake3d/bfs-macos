@@ -484,6 +484,66 @@ class Tests(unittest.TestCase):
             file.write(struct.pack('>Q', log_end + 1))
         self.assertIn(b'could not be replayed', run('ls', path).stderr)
 
+    def test_logs(self):
+        files = {
+            'system/var/log/syslog': b'KERN: a line\n' * 10000,
+            'system/var/log/sub/other.log': b'more',
+            'home/Desktop/Tracker-1-debug.report': b'a crash',
+            'home/Desktop/letter.txt': b'private',
+            'home/results/test.txt': b'passed',
+            'system/settings/kernel/drivers/kernel': b'syslog_debug_output true',
+            'system/settings/network/wireless_networks': b'password',
+            'system/packages/b-1.hpkg': b'', 'system/packages/a-1.hpkg': b'',
+        }
+        source = tempfile.mkdtemp(dir=self.temporary)
+        for name, data in files.items():
+            path = source + '/' + name
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as file:
+                file.write(data)
+        # Volumes are not to be trusted.
+        os.symlink('/etc/passwd', source + '/system/var/log/link')
+        os.symlink('/etc', source + '/outside')
+        image = self.temporary + '/logs.img'
+        make_volume(image, 32 << 20, 'Logs')
+        shell(image, *('cp -r :%s/%s /myfs/' % (source, name)
+                       for name in ('system', 'home')),
+              'ln -s /etc /myfs/outside')
+
+        expected = {name: data for name, data in files.items()
+                    if 'letter' not in name and 'network' not in name
+                    and 'results' not in name and 'packages' not in name}
+        expected['packages.txt'] = b'a-1.hpkg\nb-1.hpkg\n'
+
+        def saved(*arguments):
+            target = tempfile.mkdtemp(dir=self.temporary)
+            result = run('logs', *arguments, target)
+            directory, = glob.glob(target + '/BFS logs *')
+            found = {}
+            for path, _, names in os.walk(directory):
+                for name in names:
+                    name = os.path.join(path, name)
+                    self.assertFalse(os.path.islink(name))
+                    with open(name, 'rb') as file:
+                        found[os.path.relpath(name, directory)] = file.read()
+            return found, result.stderr
+
+        self.assertEqual(saved(image), (expected, b''))
+        self.assertNotIn('bfs-logs', mounts())
+        with Mounted(image, self.directory):
+            self.assertEqual(saved(self.directory), (expected, b''))
+            found, errors = saved('-a', 'home/results', '-a', '/outside/passwd',
+                                  '-a', '../../etc/passwd', self.directory)
+        self.assertEqual(found, dict(expected, **{
+            'home/results/test.txt': b'passed'}))
+        self.assertEqual(errors.count(b'not found'), 2)
+
+        # nothing is left if there are none
+        target = tempfile.mkdtemp(dir=self.temporary)
+        self.assertNotEqual(run('logs', self.image, target,
+                                check=False).returncode, 0)
+        self.assertEqual(os.listdir(target), [])
+
     def test_not_a_volume(self):
         path = self.temporary + '/garbage'
         with open(path, 'wb') as file:

@@ -9,7 +9,11 @@ OUT := objects
 CXX := clang++
 OPT ?= -O2 -g
 SANITIZE ?=
-COMMON := $(OPT) $(SANITIZE) -MMD -MP
+# What it is built for. "make dist" sets these, to build for other Macs too.
+ARCH ?= $(shell uname -m)
+MACOS_MIN ?= 13.0
+TARGET := -arch $(ARCH) -mmacosx-version-min=$(MACOS_MIN)
+COMMON := $(OPT) $(SANITIZE) $(TARGET) -MMD -MP
 
 T := $(RENKU_SOURCE)
 BFS := $(T)/src/add-ons/kernel/file_systems/bfs
@@ -18,7 +22,7 @@ SHELL_DIR := $(T)/src/tools/fs_shell
 LIBROOT := $(T)/src/build/libroot
 
 # The flags these sources get from the RenkuOS build for the host tools.
-TREE_DEFINES := -DARCH_$(shell uname -m) -D_NO_INLINE_ASM -D__NO_INLINE__ \
+TREE_DEFINES := -DARCH_$(ARCH) -D_NO_INLINE_ASM -D__NO_INLINE__ \
 	-D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D__STDC_FORMAT_MACROS \
 	-D__STDC_LIMIT_MACROS -DHAIKU_HOST_USE_XATTR \
 	-DHAIKU_HOST_PLATFORM_DARWIN -DHAIKU_HOST_PLATFORM_64_BIT \
@@ -53,7 +57,7 @@ SHELL_SOURCES := atomic block_cache convertutf disk_device_manager \
 	module node_monitor path_util sem stdio string thread time vfs
 LIBROOT_SOURCES := errors misc sem thread
 CORE_SOURCES := BlockDevice DeviceHost PartitionScan QCow2Device Volume
-APP_SOURCES := app/main nfs/Names nfs/NFSServer nfs/RPC
+APP_SOURCES := app/Logs app/main nfs/Names nfs/NFSServer nfs/RPC
 
 TREE_OBJECTS := $(BFS_SOURCES:%=$(OUT)/bfs/%.o) \
 	$(SHARED_SOURCES:%=$(OUT)/shared/%.o) \
@@ -74,7 +78,7 @@ $(OUT)/libbfscore.a: $(TREE_OBJECTS) $(OUT)/bfs_big_endian.o $(CORE_OBJECTS)
 	ar rcs $@ $^
 
 $(OUT)/bfs-macos: $(APP_OBJECTS) $(OUT)/libbfscore.a
-	$(CXX) $(SANITIZE) -g -o $@ $^ -lz -framework CoreFoundation
+	$(CXX) $(SANITIZE) $(TARGET) -g -o $@ $^ -lz -framework CoreFoundation
 
 $(OUT)/bfs/%.o: $(BFS)/%.cpp
 	@mkdir -p $(@D)
@@ -84,7 +88,7 @@ $(OUT)/bfs_big_endian/%.o: $(BFS)/%.cpp
 	$(CXX) $(FS_FLAGS) -DBFS_BIG_ENDIAN_ONLY -Dmodules=bfs_big_endian_modules \
 		-c $< -o $@
 $(OUT)/bfs_big_endian.o: $(BIG_ENDIAN_OBJECTS)
-	ld -r -exported_symbol _bfs_big_endian_modules -o $@ $^
+	ld -r -arch $(ARCH) -exported_symbol _bfs_big_endian_modules -o $@ $^
 $(OUT)/shared/%.o: $(SHARED)/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(FS_FLAGS) -c $< -o $@
@@ -122,14 +126,16 @@ LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/Launc
 app: $(OUT)/mounter.stamp
 
 $(OUT)/BFSMounter: opener/BFSMounter.m
-	clang $(OPT) -fobjc-arc -Wall -mmacosx-version-min=11.0 \
-		-framework Cocoa -o $@ $<
+	clang $(OPT) -fobjc-arc -Wall $(TARGET) \
+		-framework Cocoa -framework UniformTypeIdentifiers -o $@ $<
 
-$(OUT)/mounter.stamp: $(OUT)/BFSMounter $(OUT)/bfs-macos opener/Info.plist
+$(OUT)/mounter.stamp: $(OUT)/BFSMounter $(OUT)/bfs-macos opener/Info.plist installer/Help.html
 	rm -rf "$(MOUNTER)"
-	mkdir -p "$(MOUNTER)/Contents/MacOS"
+	mkdir -p "$(MOUNTER)/Contents/MacOS" "$(MOUNTER)/Contents/Resources"
+	cp installer/Help.html LICENSE "$(MOUNTER)/Contents/Resources/"
 	cp opener/Info.plist "$(MOUNTER)/Contents/Info.plist"
 	cp $(OUT)/BFSMounter $(OUT)/bfs-macos "$(MOUNTER)/Contents/MacOS/"
+	codesign --force --sign - "$(MOUNTER)/Contents/MacOS/bfs-macos"
 	codesign --force --sign - "$(MOUNTER)"
 	touch $@
 
@@ -145,10 +151,39 @@ helper: $(OUT)/BFSHelper
 
 $(OUT)/BFSHelper: helper/BFSHelper.m
 	@mkdir -p $(@D)
-	clang $(OPT) -fobjc-arc -Wall -mmacosx-version-min=11.0 \
+	clang $(OPT) -fobjc-arc -Wall $(TARGET) \
 		-framework Foundation -framework DiskArbitration \
 		-framework SystemConfiguration -o $@ $<
 	codesign --force --sign - -i org.renkuos.bfs-macos.helper $@
+
+# A package with an installer, for Apple silicon and Intel.
+VERSION := $(shell sed -n '/ShortVersion/{n;s/[^0-9.]//g;p;}' opener/Info.plist)
+PACKAGE := $(OUT)/bfs-mounter-$(VERSION)
+DIST_APP := $(PACKAGE)/files/BFS Mounter.app
+
+dist:
+	$(MAKE) ARCH=arm64 OUT=$(OUT)/arm64 app helper
+	$(MAKE) ARCH=x86_64 OUT=$(OUT)/x86_64 app helper
+	rm -rf $(PACKAGE) $(PACKAGE).tar.gz
+	mkdir -p $(PACKAGE)/files/helper
+	cp -R "$(OUT)/arm64/BFS Mounter.app" $(PACKAGE)/files/
+	for program in BFSMounter bfs-macos; do \
+		lipo -create $(OUT)/arm64/$$program $(OUT)/x86_64/$$program \
+			-output "$(DIST_APP)/Contents/MacOS/$$program" || exit 1; \
+		strip -S "$(DIST_APP)/Contents/MacOS/$$program"; \
+	done
+	codesign --force --sign - "$(DIST_APP)/Contents/MacOS/bfs-macos"
+	codesign --force --sign - "$(DIST_APP)"
+	lipo -create $(OUT)/arm64/BFSHelper $(OUT)/x86_64/BFSHelper \
+		-output $(PACKAGE)/files/helper/BFSHelper
+	strip -S $(PACKAGE)/files/helper/BFSHelper
+	codesign --force --sign - -i org.renkuos.bfs-macos.helper \
+		$(PACKAGE)/files/helper/BFSHelper
+	cp helper/install.sh helper/*.plist $(PACKAGE)/files/helper/
+	cp installer/Help.html $(PACKAGE)/files/
+	cp installer/install.sh installer/README.txt LICENSE $(PACKAGE)/
+	COPYFILE_DISABLE=1 tar -C $(OUT) -czf $(PACKAGE).tar.gz \
+		bfs-mounter-$(VERSION)
 
 test: all
 	RENKU_SOURCE=$(RENKU_SOURCE) BFS_MACOS=$(abspath $(OUT))/bfs-macos \
@@ -157,6 +192,6 @@ test: all
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all app install-app helper test clean
+.PHONY: all app install-app helper dist test clean
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)

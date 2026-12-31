@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>BFS Mounter Help</title>
+<style>
+	:root { color-scheme: light dark; }
+	body { font: 16px/1.5 -apple-system, sans-serif; max-width: 42em;
+		margin: 2em auto; padding: 0 1em; }
+	h1 { font-size: 1.7em; } h2 { font-size: 1.25em; margin-top: 1.8em; }
+	code, pre { font: 14px/1.5 ui-monospace, Menlo, monospace; }
+	pre { padding: .8em 1em; border-radius: 6px; overflow-x: auto;
+		background: rgba(128, 128, 128, .15); }
+	.warning { border-left: 4px solid #d33; padding: .2em 1em;
+		background: rgba(221, 51, 51, .1); }
+</style>
+</head>
+<body>
+<h1>BFS Mounter</h1>
+<p>Reads disks and disk images of BeOS, Haiku and RenkuOS on a Mac. It never
+writes to them: you can copy files from a volume, but not change it.</p>
+
+<div class="warning"><p><strong>If macOS says that a disk is not readable,
+choose Ignore.</strong> <em>Initialize</em> leads to erasing it.</p></div>
+
+<h2>USB sticks and other disks</h2>
+<ol>
+<li>Connect the disk. After a few seconds, Finder shows its files. The volume is
+in the folder <code>BFS</code> in your home folder.</li>
+<li>Copy what you need.</li>
+<li>Eject the volume before you disconnect the disk, or write to it.</li>
+</ol>
+<p>This needs the USB part of the installation. To open an ejected volume again,
+reconnect the disk.</p>
+<p>To see volumes on the desktop and in the sidebar, turn on <em>Connected
+servers</em> in Finder's settings, under <em>General</em> and <em>Sidebar</em>.
+They are listed under <em>BFS</em>. macOS treats them like network volumes, but
+nothing leaves your Mac.</p>
+
+<h2>Disk images</h2>
+<p>Double-click a file ending in <code>.image</code>. For <code>.iso</code>,
+<code>.img</code> and others, Control-click it and choose <em>Open With</em>,
+<em>BFS Mounter</em>. QCOW2 images of QEMU work too. Do not open an image that a
+virtual machine is using.</p>
+
+<h2>Logs of a failed installation</h2>
+<ol>
+<li>Connect the disk with the installation, and wait until its files are
+shown.</li>
+<li>Open BFS Mounter from the Applications folder, and choose <em>Save
+Logs</em>.</li>
+<li>Choose the volume in the <code>BFS</code> folder, or a disk image.</li>
+</ol>
+<p>This makes a folder on the desktop with the system logs, the crash reports
+from the desktop of the volume, the kernel settings, and a list of the installed
+packages. Network settings and passwords are not included. <strong>Look through
+the files before you post them:</strong> logs can still have names of networks,
+devices and files in them.</p>
+
+<h2>In Terminal</h2>
+<pre>bfs-macos list disk.image
+bfs-macos mount disk.image
+bfs-macos unmount ~/BFS/Haiku
+bfs-macos logs ~/BFS/RenkuOS
+bfs-macos logs -a home/test-results ~/BFS/RenkuOS</pre>
+<p>The last one also saves the folder <code>home/test-results</code>.
+<code>bfs-macos help</code> shows everything. Without the USB part, disks need
+<code>sudo</code>: <code>sudo bfs-macos mount /dev/disk4</code>.</p>
+
+<h2>If something does not work</h2>
+<ul>
+<li><strong>A disk does not open:</strong> look at
+<code>/var/log/bfs-macos-helper.log</code> and
+<code>~/Library/Logs/bfs-macos.log</code>.</li>
+<li><strong>Some files do not open:</strong> the volume can be damaged. A few
+files made by BeOS itself are also rejected by mistake.</li>
+<li><strong>The volume disappears:</strong> its server crashed, which can happen
+with damaged volumes. The disk itself is not changed by that.</li>
+</ul>
+
+<h2>Removing it</h2>
+<p>Eject all BFS volumes, then run the installer again with
+<code>--uninstall</code>:</p>
+<pre>sh install.sh --uninstall</pre>
+</body>
+</html>
