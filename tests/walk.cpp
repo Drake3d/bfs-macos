@@ -32,7 +32,7 @@ main(int argc, char** argv)
 
 	std::shared_ptr<BlockDevice> device;
 	std::vector<FoundVolume> volumes;
-	int error = FileBlockDevice::Open(argv[1], device);
+	int error = OpenImage(argv[1], device);
 	if (error == 0)
 		error = FindVolumes(*device, volumes);
 	if (error != 0 || volumes.empty()) {

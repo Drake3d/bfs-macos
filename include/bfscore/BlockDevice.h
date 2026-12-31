@@ -59,6 +59,12 @@ private:
 };
 
 
+/*!	Opens an image file or a disk device, or what is in an image of QEMU
+	(QCOW2). Images that need another file, or are encrypted, are not supported.
+*/
+int OpenImage(const char* path, std::shared_ptr<BlockDevice>& _device);
+
+
 /*!	A part of another device, such as a partition of a disk image. */
 class SubDevice : public BlockDevice {
 public:
@@ -77,7 +83,7 @@ private:
 
 
 struct FoundVolume {
-	uint32_t	partition;		// 0 if the volume fills the whole device
+	uint32_t	partition;		// 0 if the volume is not in a partition
 	uint64_t	offset;
 	uint64_t	size;
 	std::string	name;
@@ -92,7 +98,8 @@ struct FoundVolume {
 bool ReadSuperBlock(BlockDevice& device, FoundVolume& _volume);
 
 /*!	Looks for BFS volumes on the bare device and in its partitions (Apple
-	partition map, GPT, or MBR).
+	partition map, GPT, or MBR). BeOS CDs can also have one after the start of
+	an ISO 9660 file system.
 */
 int FindVolumes(BlockDevice& device, std::vector<FoundVolume>& _volumes);
 

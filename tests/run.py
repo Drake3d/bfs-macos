@@ -374,6 +374,73 @@ class Tests(unittest.TestCase):
         with Mounted(mbr, self.directory, '-p', '6'):
             self.assertEqual(os.listdir(self.directory), [])
 
+    def test_iso(self):
+        # BeOS CDs with a BFS volume somewhere after an ISO 9660 file system
+        with open(self.image, 'rb') as file:
+            volume = file.read()
+        iso = bytearray(1527 * 2048)
+        iso[16 * 2048:16 * 2048 + 6] = b'\1CD001'
+        path = self.temporary + '/cd.iso'
+        with open(path, 'wb') as file:
+            file.write(iso + volume + bytes(4096))
+        with Mounted(path, self.directory):
+            self.assertEqual(tree(self.directory + '/files'), self.expected)
+
+        # not when it is cut off, or without the ISO 9660 file system
+        with open(path, 'wb') as file:
+            file.write(iso + volume[:-2048])
+        self.assertNotEqual(run('list', path, check=False).returncode, 0)
+        with open(path, 'wb') as file:
+            file.write(bytes(len(iso)) + volume)
+        self.assertNotEqual(run('list', path, check=False).returncode, 0)
+        os.unlink(path)
+
+    @unittest.skipUnless(shutil.which('qemu-img'), 'needs qemu-img')
+    def test_qcow2(self):
+        def convert(name, *options):
+            path = '%s/%s.qcow2' % (self.temporary, name)
+            subprocess.run(['qemu-img', 'convert', '-O', 'qcow2', *options,
+                            self.image, path], check=True,
+                           capture_output=True, timeout=TIMEOUT)
+            return path
+
+        for name, options in (
+                ('plain', ()),
+                ('version-2', ('-o', 'compat=0.10')),
+                ('compressed', ('-c',)),
+                ('small-clusters', ('-c', '-o', 'cluster_size=512')),
+                ('large-clusters', ('-o', 'cluster_size=2M'))):
+            with self.subTest(name):
+                path = convert(name, *options)
+                before = digest(path)
+                with Mounted(path, self.directory):
+                    self.assertEqual(tree(self.directory + '/files'),
+                                     self.expected)
+                self.assertEqual(digest(path), before)
+
+        plain = self.temporary + '/plain.qcow2'
+        overlay = self.temporary + '/overlay.qcow2'
+        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2',
+                        '-b', plain, overlay], check=True,
+                       capture_output=True)
+        zstd = convert('zstd', '-c', '-o', 'compression_type=zstd')
+        for path in (overlay, zstd):
+            self.assertIn(b'not supported',
+                          run('list', path, check=False).stderr)
+
+        # Damaged ones may fail, but not crash.
+        with open(plain, 'rb') as file:
+            data = file.read(1 << 20)
+        for position in list(range(4, 104, 4)) + [0x30000, 0x40000]:
+            for value in (b'\xff' * 4, b'\0\0\0\1'):
+                damaged = bytearray(data)
+                damaged[position:position + 4] = value
+                path = self.temporary + '/damaged.qcow2'
+                with open(path, 'wb') as file:
+                    file.write(damaged)
+                self.assertIn(run('list', path, check=False).returncode,
+                              (0, 1))
+
     def test_big_endian(self):
         """A volume as BeOS for PowerPC has it, on a disk of a Mac."""
         image = self.temporary + '/little.img'

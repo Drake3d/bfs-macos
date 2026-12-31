@@ -122,7 +122,7 @@ static std::shared_ptr<BlockDevice>
 open_device(const char* path, std::vector<FoundVolume>& _volumes)
 {
 	std::shared_ptr<BlockDevice> device;
-	int error = FileBlockDevice::Open(path, device);
+	int error = OpenImage(path, device);
 	if (error == 0)
 		error = FindVolumes(*device, _volumes);
 	if (error != 0)

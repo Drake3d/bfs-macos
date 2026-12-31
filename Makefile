@@ -52,7 +52,7 @@ SHELL_SOURCES := atomic block_cache convertutf disk_device_manager \
 	driver_settings errno fd file_cache kernel_export KPath hash list lock \
 	module node_monitor path_util sem stdio string thread time vfs
 LIBROOT_SOURCES := errors misc sem thread
-CORE_SOURCES := BlockDevice DeviceHost PartitionScan Volume
+CORE_SOURCES := BlockDevice DeviceHost PartitionScan QCow2Device Volume
 APP_SOURCES := app/main nfs/Names nfs/NFSServer nfs/RPC
 
 TREE_OBJECTS := $(BFS_SOURCES:%=$(OUT)/bfs/%.o) \
@@ -74,7 +74,7 @@ $(OUT)/libbfscore.a: $(TREE_OBJECTS) $(OUT)/bfs_big_endian.o $(CORE_OBJECTS)
 	ar rcs $@ $^
 
 $(OUT)/bfs-macos: $(APP_OBJECTS) $(OUT)/libbfscore.a
-	$(CXX) $(SANITIZE) -g -o $@ $^ -framework CoreFoundation
+	$(CXX) $(SANITIZE) -g -o $@ $^ -lz -framework CoreFoundation
 
 $(OUT)/bfs/%.o: $(BFS)/%.cpp
 	@mkdir -p $(@D)
@@ -112,7 +112,7 @@ $(OUT)/nfs/%.o: nfs/%.cpp
 	$(CXX) $(APP_FLAGS) -c $< -o $@
 
 $(OUT)/walk: tests/walk.cpp $(OUT)/libbfscore.a
-	$(CXX) $(APP_FLAGS) -o $@ $(filter %.cpp %.a,$^)
+	$(CXX) $(APP_FLAGS) -o $@ $(filter %.cpp %.a,$^) -lz
 
 # BFS Mounter.app: opens disk images from Finder
 MOUNTER := $(OUT)/BFS Mounter.app

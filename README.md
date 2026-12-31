@@ -23,7 +23,9 @@ The result is `objects/bfs-macos`.
     bfs-macos mount -p 2 /dev/disk4 /some/directory
     bfs-macos unmount ~/BFS/Haiku
 
-Images can be bare volumes or have an MBR, GPT, or Apple partition table. Disk devices
+Images can be bare volumes or have an MBR, GPT, or Apple partition table. Images
+of QEMU (QCOW2) work as well, if they do not need another file and are not
+encrypted, and so do BeOS CDs with BFS after an ISO 9660 file system. Disk devices
 of real disks belong to root, so those need `sudo`; the files then still belong
 to the user who called it.
 

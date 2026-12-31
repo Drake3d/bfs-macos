@@ -23,6 +23,9 @@ static const uint32_t kMagic3 = 0x15b6830e;
 static const uint32_t kMaxLogicalPartitions = 128;
 static const uint32_t kMaxGPTEntries = 1024;
 static const uint32_t kMaxAppleEntries = 256;
+static const uint32_t kISOBlockSize = 2048;
+static const uint64_t kMaxISOSearch = 64 * 1024 * 1024;
+	// Every other disc is searched up to here, so this should not take long.
 
 
 static uint32_t
@@ -249,10 +252,49 @@ scan_mbr(BlockDevice& device, uint32_t sectorSize,
 }
 
 
-int
-FindVolumes(BlockDevice& device, std::vector<FoundVolume>& _volumes)
+/*!	Some BeOS CDs have an ISO 9660 file system for other systems, and the BFS
+	volume in one of its files or behind it, without a partition for it.
+*/
+static void
+scan_iso(BlockDevice& device, std::vector<FoundVolume>& _volumes)
 {
-	_volumes.clear();
+	uint8_t descriptor[6];
+	if (device.ReadAt(16 * kISOBlockSize, descriptor, sizeof(descriptor)) != 0
+		|| memcmp(descriptor + 1, "CD001", 5) != 0) {
+		return;
+	}
+
+	std::vector<uint8_t> buffer(512 * kISOBlockSize);
+	uint64_t end = std::min(device.Size(), kMaxISOSearch);
+	for (uint64_t offset = 0; offset < end; offset += buffer.size()) {
+		size_t length = (size_t)std::min((uint64_t)buffer.size(),
+			end - offset) / kISOBlockSize * kISOBlockSize;
+		if (length == 0 || device.ReadAt(offset, buffer.data(), length) != 0)
+			return;
+
+		for (size_t i = 0; i < length; i += kISOBlockSize) {
+			FoundVolume volume;
+			if (!parse_super_block(&buffer[i + kSuperBlockOffset], volume)
+				&& !parse_super_block(&buffer[i], volume)) {
+				continue;
+			}
+			// It has to be complete, this could be any data.
+			if (volume.fsSize > device.Size() - (offset + i))
+				continue;
+
+			volume.partition = 0;
+			volume.offset = offset + i;
+			volume.size = volume.fsSize;
+			_volumes.push_back(volume);
+			return;
+		}
+	}
+}
+
+
+static int
+find_volumes(BlockDevice& device, std::vector<FoundVolume>& _volumes)
+{
 
 	uint8_t sector[512];
 	int error = device.ReadAt(0, sector, sizeof(sector));
@@ -278,6 +320,17 @@ FindVolumes(BlockDevice& device, std::vector<FoundVolume>& _volumes)
 	if (_volumes.empty())
 		scan_mbr(device, 4096, _volumes);
 	return 0;
+}
+
+
+int
+FindVolumes(BlockDevice& device, std::vector<FoundVolume>& _volumes)
+{
+	_volumes.clear();
+	int error = find_volumes(device, _volumes);
+	if (error == 0 && _volumes.empty())
+		scan_iso(device, _volumes);
+	return error;
 }
 
 
